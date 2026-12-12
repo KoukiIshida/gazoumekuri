@@ -77,6 +77,7 @@ button.g-cell.hid.pending{background:#6a7ea8;box-shadow:none}
 .ans-label{font-weight:900;font-size:18px;color:var(--muted);margin-top:6px}
 .ans-box{background:#fff;color:#c92a2a;border-radius:12px;padding:10px 26px;font-size:44px;font-weight:900;display:inline-block;margin:0 0 6px}
 .supp{font-size:18px;white-space:pre-wrap;margin-bottom:10px}
+.ans-img{max-width:100%;max-height:52vh;border-radius:10px;display:block;margin:4px auto 8px;cursor:zoom-in}
 .reveal-col{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;max-width:1000px;margin:0 auto}
 .reveal-col .table-wrap,.reveal-col .top-box{width:100%}
 .top-box{background:linear-gradient(135deg,#7a5a10,#c8a01c);border-radius:14px;padding:14px 18px;text-align:center;margin-bottom:12px}
@@ -252,7 +253,7 @@ function showToast(text, ms){
   setTimeout(()=>el.remove(), ms||2400);
 }
 document.addEventListener('click', e=>{
-  if(e.target.tagName==='IMG' && e.target.closest('.rule-img,.thumb')){
+  if(e.target.tagName==='IMG' && e.target.closest('.rule-img,.thumb,.ans-img')){
     const m=document.createElement('div'); m.className='img-modal';
     m.innerHTML=`<img src="${e.target.src}">`; m.onclick=()=>m.remove();
     document.body.appendChild(m);
@@ -276,7 +277,7 @@ function defaultSettings(){ return { answerSec:45 }; }
 function defaultAppData(){ return { memo:'', ruleSlides:JSON.parse(JSON.stringify(DEFAULT_RULE_SLIDES)), settings:defaultSettings(), questions:[] }; }
 function evenLines(n){ return Array.from({length:n}, (_,i)=>(i+1)/(n+1)); }
 function newQuestion(){ return { id:uid(), text:'', img:null, imgW:0, imgH:0, xs:evenLines(2), ys:evenLines(2), values:Array(9).fill(1),
-                                 answerLabel:'', answers:'', supp:'', include:true, done:false }; }
+                                 answerLabel:'', answers:'', supp:'', ansImg:null, include:true, done:false }; }
 /** 区切り線・エリアの数字を正しい形にそろえる */
 function normLines(a){
   if(!Array.isArray(a)) return evenLines(2);
@@ -812,10 +813,11 @@ function renderHost(){
     body=`<h2 style="text-align:center">${esc(x.label)} 正解発表</h2>
       <div class="reveal-col">
         ${q.text?`<div class="q-text">${esc(q.text)}</div>`:''}
-        ${gridHtml(L,{full:q.img, maxH: step<2?'58vh':'40vh'})}
+        ${step>=1 && q.ansImg ? '' : gridHtml(L,{full:q.img, maxH: step<2?'58vh':'40vh'})}
         ${step===0 ? `<div class="btnbar"><button class="primary big" data-act="reveal-ans" data-enter>⭕ 正解を表示</button></div>` : `
           <div class="ans-label">正解</div>
           <div class="ans-box">${esc(answerLabel(q))}</div>
+          ${q.ansImg?`<img class="ans-img" src="${q.ansImg}" alt="" style="${step>=2?'max-height:40vh':''}">`:''}
           ${q.supp?`<div class="supp">${esc(q.supp)}</div>`:''}`}
         ${step===1 ? `<div class="btnbar"><button class="primary big" data-act="reveal-rank" data-enter>🏅 この問題の順位を発表</button></div>` : ''}
         ${step<2 ? '' : `<div class="top-box"><div class="lbl">🥇 この問題で一番得点が高かったのは…</div>
@@ -1235,6 +1237,9 @@ function renderQuestions(){
         <label class="fl">正解（採点用。「,」区切りで複数登録できます。どれかと一致すれば正解）</label>
         <input type="text" data-qf="answers" value="${esc(q.answers)}" placeholder="例：パンダ,ジャイアントパンダ">
         <div class="muted" style="font-size:13px;margin-top:4px">ひらがな/カタカナ・全角/半角・大文字/小文字・空白や記号の違いは同じとみなして採点します。</div>
+        <label class="fl">正解用の画像（任意。正解発表で「正解を表示」を押すと、出題画像の代わりにこの画像を正解と一緒に出します）</label>
+        <div class="row"><input type="file" accept="image/*" data-ansimg="1">
+          ${q.ansImg?`<img class="thumb" src="${q.ansImg}" alt=""><button class="small ghost" data-qact="ansimg-del">正解用の画像を削除</button>`:''}</div>
         <label class="fl">補足（正解発表で表示。任意）</label>
         <textarea data-qf="supp" rows="2">${esc(q.supp)}</textarea>
         <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="small danger" data-qact="del">この問題を削除</button></div>
@@ -1293,6 +1298,11 @@ async function onQChange(e){
       q.img=r.url; q.imgW=r.w; q.imgH=r.h;
       renderQuestions();
     }catch(err){ alert('画像を読み込めませんでした'); }
+  }
+  if(e.target.dataset.ansimg){
+    const f=e.target.files[0]; if(!f) return;
+    try{ q.ansImg=(await compressImg(await readFileUrl(f), 1200, 0.85)).url; renderQuestions(); }
+    catch(err){ alert('画像を読み込めませんでした'); }
   }
 }
 function collectAdmin(){
@@ -1357,6 +1367,7 @@ function onAdminClick(e){
     if(act==='up'){ [qs[i-1],qs[i]]=[qs[i],qs[i-1]]; renderQuestions(); }
     else if(act==='down'){ [qs[i+1],qs[i]]=[qs[i],qs[i+1]]; renderQuestions(); }
     else if(act==='del'){ if(confirm('この問題を削除しますか？')){ qs.splice(i,1); renderQuestions(); } }
+    else if(act==='ansimg-del'){ if(confirm('正解用の画像を削除しますか？')){ q.ansImg=null; renderQuestions(); } }
     else if(act==='img-del'){ if(confirm('この問題の画像を削除しますか？')){ q.img=null; q.imgW=0; q.imgH=0; renderQuestions(); } }
     else if(act==='even'){ q.xs=evenLines(q.xs.length); q.ys=evenLines(q.ys.length); rerenderBlock(i); }
     else if(act==='fill'){
