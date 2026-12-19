@@ -62,6 +62,7 @@ h1,h2,h3{margin:0 0 12px}
 .g-wrap{position:relative;margin:8px auto;container-type:inline-size;background:#0b111c;border-radius:6px;overflow:hidden;user-select:none;-webkit-user-select:none;--img:none}
 .g-full{position:absolute;inset:0;width:100%;height:100%;display:block;max-width:none}
 .g-open{position:absolute;display:block;max-width:none;outline:1px solid rgba(255,255,255,.75);outline-offset:-1px;background-image:var(--img);background-repeat:no-repeat}
+.g-wrap.nolines .g-open{outline:none}
 .g-line{position:absolute;border:1px solid rgba(255,255,255,.85);box-shadow:inset 0 0 0 1px rgba(0,0,0,.25);pointer-events:none}
 .g-cell{position:absolute;display:flex;align-items:center;justify-content:center;padding:0;margin:0;border-radius:0;font-weight:900}
 .g-cell.hid{background:var(--hid);border:2px solid #1d3577;color:#fff}
@@ -349,12 +350,16 @@ function gridHtml(L, opt){
   if(opt.full) inner+=`<img class="g-full" src="${opt.full}" alt="">`;
   rects.forEach((a,i)=>{
     const pos=`left:${pct(a.x)};top:${pct(a.y)};width:${pct(a.w)};height:${pct(a.h)}`;
-    if(opt.full){ inner+=`<div class="g-line" style="${pos}"></div>`; return; }
+    if(opt.full){ if(!opt.noLines) inner+=`<div class="g-line" style="${pos}"></div>`; return; }
     if(opt.opened && opt.opened.has(i)){
       if(opt.bg){
         const px=a.w>=0.9999?0:a.x/(1-a.w)*100, py=a.h>=0.9999?0:a.y/(1-a.h)*100;
         inner+=`<div class="g-open" style="${pos};background-size:${(100/a.w).toFixed(3)}% ${(100/a.h).toFixed(3)}%;background-position:${px.toFixed(3)}% ${py.toFixed(3)}%"></div>`;
-      } else if(opt.tiles && opt.tiles[i]) inner+=`<img class="g-open" style="${pos}" src="${opt.tiles[i]}" alt="">`;
+      } else if(opt.tiles && opt.tiles[i]){
+        // 線なし表示では隣のエリアとの境目にすき間が出ないよう1pxだけ重ねる
+        const p2 = opt.noLines ? `left:${pct(a.x)};top:${pct(a.y)};width:calc(${pct(a.w)} + 1px);height:calc(${pct(a.h)} + 1px)` : pos;
+        inner+=`<img class="g-open" style="${p2}" src="${opt.tiles[i]}" alt="">`;
+      }
       else inner+=`<div class="g-cell wait" style="${pos}">…</div>`;
       return;
     }
@@ -364,7 +369,7 @@ function gridHtml(L, opt){
                     : `<div class="g-cell hid" style="${pos}">${label}</div>`;
   });
   const bgVar=opt.bg?`;--img:url('${opt.bg}')`:'';
-  return `<div class="g-wrap ${opt.cls||''}" style="aspect-ratio:${L.ratio};width:min(100%, calc(${maxH} * ${L.ratio}))${bgVar}">${inner}</div>`;
+  return `<div class="g-wrap ${opt.cls||''} ${opt.noLines?'nolines':''}" style="aspect-ratio:${L.ratio};width:min(100%, calc(${maxH} * ${L.ratio}))${bgVar}">${inner}</div>`;
 }
 function loadImage(src){ return new Promise((res,rej)=>{ const im=new Image(); im.onload=()=>res(im); im.onerror=rej; im.src=src; }); }
 
@@ -991,9 +996,10 @@ function submitAnswer(){
 /** スマホに出す画像（開けたエリアだけ見える／正解後・正解発表は全体） */
 function subGrid(s, tap){
   const m=mediaFor(s.roundId);
-  if(s.showAll && m.full) return gridHtml(s.layout, {full:m.full, maxH:'46vh'});
+  // 参加者画面では区切り線を出さない（画像に線が入っていると誤解されるため）
+  if(s.showAll && m.full) return gridHtml(s.layout, {full:m.full, maxH:'46vh', noLines:true});
   const opened=new Set(s.showAll ? s.layout.values.map((_,i)=>i) : s.opened);
-  return gridHtml(s.layout, {tiles:m.tiles, opened, tap, pending:subPending, maxH:'46vh'});
+  return gridHtml(s.layout, {tiles:m.tiles, opened, tap, pending:subPending, maxH:'46vh', noLines:true});
 }
 function renderSub(){
   const s=sub; if(!s) return;
