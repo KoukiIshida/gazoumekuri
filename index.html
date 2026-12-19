@@ -348,9 +348,14 @@ function gridHtml(L, opt){
   const rects=areaRects(L), maxH=opt.maxH||'60vh';
   let inner='';
   if(opt.full) inner+=`<img class="g-full" src="${opt.full}" alt="">`;
+  else if(opt.comp) inner+=`<img class="g-full" src="${opt.comp}" alt="">`;   // スマホ：開けたエリアを貼り合わせた1枚の画像
   rects.forEach((a,i)=>{
     const pos=`left:${pct(a.x)};top:${pct(a.y)};width:${pct(a.w)};height:${pct(a.h)}`;
     if(opt.full){ if(!opt.noLines) inner+=`<div class="g-line" style="${pos}"></div>`; return; }
+    if(opt.drawn && opt.opened && opt.opened.has(i)){
+      if(!(opt.comp && opt.drawn.has(i))) inner+=`<div class="g-cell wait" style="${pos}">…</div>`;
+      return;
+    }
     if(opt.opened && opt.opened.has(i)){
       if(opt.bg){
         const px=a.w>=0.9999?0:a.x/(1-a.w)*100, py=a.h>=0.9999?0:a.y/(1-a.h)*100;
@@ -415,11 +420,13 @@ function ensureMedia(q){
   const entry={key, ready:false, full:q.img, tiles:[]};
   entry.promise=(async()=>{
     const im=await loadImage(q.img), W=im.naturalWidth, H=im.naturalHeight;
+    entry.W=W; entry.H=H; entry.boxes=[];
     entry.tiles=areaRects(qLayout(q)).map(a=>{
       const sx=Math.round(a.x*W), sy=Math.round(a.y*H), sw=Math.max(1,Math.round((a.x+a.w)*W)-sx), sh=Math.max(1,Math.round((a.y+a.h)*H)-sy);
+      entry.boxes.push({sx, sy});
       const c=document.createElement('canvas'); c.width=sw; c.height=sh;
       c.getContext('2d').drawImage(im, sx, sy, sw, sh, 0, 0, sw, sh);
-      return c.toDataURL('image/jpeg', 0.85);
+      return c.toDataURL('image/jpeg', 0.92);
     });
     entry.ready=true;
     return entry;
@@ -493,7 +500,7 @@ function pushMedia(pid){
     if(!c._sent.full){ c.send({type:'full', roundId:r.id, src:m.full}); c._sent.full=true; }
     return;
   }
-  openedOf(r, pid).forEach(i=>{ if(!c._sent.tiles.has(i) && m.tiles[i]){ c.send({type:'tile', roundId:r.id, i, src:m.tiles[i]}); c._sent.tiles.add(i); } });
+  openedOf(r, pid).forEach(i=>{ if(!c._sent.tiles.has(i) && m.tiles[i]){ c.send({type:'tile', roundId:r.id, i, src:m.tiles[i], sx:m.boxes[i].sx, sy:m.boxes[i].sy, W:m.W, H:m.H}); c._sent.tiles.add(i); } });
 }
 /** 参加者に送る画面情報。開けていないエリアの画像は送らない（スマホ側では見られない） */
 function snapshotFor(pid){
@@ -935,7 +942,35 @@ function renderNameForm(err){
     sendJoin();
   };
 }
-function mediaFor(rid){ if(subMedia.rid!==rid) subMedia={rid, tiles:{}, full:null}; return subMedia; }
+function mediaFor(rid){
+  if(subMedia.rid!==rid){ if(subMedia.comp) URL.revokeObjectURL(subMedia.comp); subMedia={rid, tiles:{}, full:null, canvas:null, drawn:new Set(), comp:null}; }
+  return subMedia;
+}
+/**
+ * 開けたエリアの画像を元の画像と同じ大きさの1枚のキャンバスに貼り合わせる。
+ * 小さい画像を別々に並べると、スマホでは境目がずれたり線が見えたりするため。
+ */
+let composeQueue=Promise.resolve();
+function composeTile(d){
+  // 届いた順に1つずつ処理する（同時に処理すると古い貼り合わせ画像で上書きされることがある）
+  composeQueue=composeQueue.then(()=>composeTileNow(d), ()=>composeTileNow(d));
+}
+async function composeTileNow(d){
+  const m=mediaFor(d.roundId);
+  m.tiles[d.i]=d.src;
+  try{
+    const im=await loadImage(d.src);
+    if(subMedia!==m) return;
+    if(!m.canvas){ m.canvas=document.createElement('canvas'); m.canvas.width=d.W; m.canvas.height=d.H; }
+    m.canvas.getContext('2d').drawImage(im, d.sx, d.sy);
+    m.drawn.add(d.i);
+    const blob=await new Promise(res=>m.canvas.toBlob(res,'image/png'));
+    if(subMedia!==m || !blob) return;
+    const old=m.comp; m.comp=URL.createObjectURL(blob); if(old) URL.revokeObjectURL(old);
+    m.compN=m.drawn.size;
+  }catch(e){ console.error(e); }
+  if(sub && sub.roundId===d.roundId) renderSub();
+}
 function handleHostMessage(data){
   if(!data) return;
   if(data.type==='state'){
@@ -945,8 +980,7 @@ function handleHostMessage(data){
     subTimerEnds = data.timer ? Date.now()+data.timer.remainingMs : null;
     renderSub();
   } else if(data.type==='tile'){
-    mediaFor(data.roundId).tiles[data.i]=data.src;
-    if(sub && sub.roundId===data.roundId) renderSub();
+    composeTile(data);
   } else if(data.type==='full'){
     mediaFor(data.roundId).full=data.src;
     if(sub && sub.roundId===data.roundId) renderSub();
@@ -999,13 +1033,13 @@ function subGrid(s, tap){
   // 参加者画面では区切り線を出さない（画像に線が入っていると誤解されるため）
   if(s.showAll && m.full) return gridHtml(s.layout, {full:m.full, maxH:'46vh', noLines:true});
   const opened=new Set(s.showAll ? s.layout.values.map((_,i)=>i) : s.opened);
-  return gridHtml(s.layout, {tiles:m.tiles, opened, tap, pending:subPending, maxH:'46vh', noLines:true});
+  return gridHtml(s.layout, {comp:m.comp, drawn:m.drawn, opened, tap, pending:subPending, maxH:'46vh', noLines:true});
 }
 function renderSub(){
   const s=sub; if(!s) return;
   const m=mediaFor(s.roundId);
   // 入力中の文字が消えないよう、画面の中身が変わる時だけ描き直す
-  const viewKey=JSON.stringify([s.phase,s.roundId,s.correct,s.label,s.total,s.earned,s.rank,s.name,s.opened,s.ptsNow,s.showAll,Object.keys(m.tiles).length,!!m.full]);
+  const viewKey=JSON.stringify([s.phase,s.roundId,s.correct,s.label,s.total,s.earned,s.rank,s.name,s.opened,s.ptsNow,s.showAll,m.compN||0,!!m.full]);
   if(viewKey===lastViewKey){ tickSubTimer(); return; }
   lastViewKey=viewKey;
   const app=document.getElementById('app');
